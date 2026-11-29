@@ -5,6 +5,7 @@ import User from "../model/user.model.js";
 import PatientProgramTask from "../model/patientProgramTask.model.js";
 import PatientTaskLog from "../model/patientTaskLog.model.js";
 import ConsultationBooking from "../model/consultationBooking.model.js";
+import { validateConsultationDay } from "../utils/consultationAvailability.js";
 import programBookingModel from "../model/programBooking.model.js";
 import {
   processPayment,
@@ -309,6 +310,8 @@ const requestConsultation = asyncHandler(async (req, res) => {
 
   const {
     requestedDateTime,
+    requestedDate,
+    timeZone,
     paymentToken,
     orderId,
     razorpaySignature,
@@ -321,6 +324,10 @@ const requestConsultation = asyncHandler(async (req, res) => {
     return res.status(400).json({
       message: "Missing required payment details or appointment date.",
     });
+  }
+  const dayValidation = await validateConsultationDay({ requestedDateTime, requestedDate, timeZone });
+  if (!dayValidation.valid) {
+    return res.status(400).json({ message: dayValidation.message });
   }
 
   // 1.1 Slot Collision Check
@@ -437,8 +444,12 @@ const requestConsultation = asyncHandler(async (req, res) => {
 // @route   POST /api/patient/create-order
 // @access  Private/Patient
 const createOrderId = asyncHandler(async (req, res) => {
-  const { requestedDateTime } = req.body;
+  const { requestedDateTime, requestedDate, timeZone } = req.body;
   if (requestedDateTime) {
+    const dayValidation = await validateConsultationDay({ requestedDateTime, requestedDate, timeZone });
+    if (!dayValidation.valid) {
+      return res.status(400).json({ message: dayValidation.message });
+    }
     const slotDate = new Date(requestedDateTime);
     if (!isNaN(slotDate.getTime())) {
       const minTime = new Date(slotDate.getTime() - 5 * 60 * 1000);
