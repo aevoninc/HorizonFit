@@ -6,6 +6,10 @@ import ConsultationBooking from "../model/consultationBooking.model.js";
 import programBookingModel from "../model/programBooking.model.js";
 import { isValidTimeZone } from "../utils/programCalendar.js";
 import {
+  getConsultationAvailability,
+  validateConsultationDay,
+} from "../utils/consultationAvailability.js";
+import {
   processPayment,
   processRefund,
   createRazorpayOrder,
@@ -67,6 +71,8 @@ const newRequestConsultation = asyncHandler(async (req, res) => {
     email,
     mobileNumber,
     requestedDateTime,
+    requestedDate,
+    timeZone,
     paymentToken, // This is razorpay_payment_id
     orderId, // This is razorpay_order_id
     razorpaySignature, // This is signature
@@ -79,6 +85,10 @@ const newRequestConsultation = asyncHandler(async (req, res) => {
     return res.status(400).json({
       message: "Missing required payment details or appointment date.",
     });
+  }
+  const dayValidation = await validateConsultationDay({ requestedDateTime, requestedDate, timeZone });
+  if (!dayValidation.valid) {
+    return res.status(400).json({ message: dayValidation.message });
   }
 
   // 1.1 Past Date Validation
@@ -395,10 +405,14 @@ const programBooking = asyncHandler(async (req, res) => {
 });
 
 const newCreateOrderId = asyncHandler(async (req, res) => {
-  const { type, programType, requestedDateTime } = req.body;
+  const { type, programType, requestedDateTime, requestedDate, timeZone } = req.body;
   console.log("Creating order for type:", type, "and programType:", programType);
 
   if (type === "consultation" && requestedDateTime) {
+    const dayValidation = await validateConsultationDay({ requestedDateTime, requestedDate, timeZone });
+    if (!dayValidation.valid) {
+      return res.status(400).json({ message: dayValidation.message });
+    }
     const isBooked = await checkIsSlotBooked(requestedDateTime);
     if (isBooked) {
       return res.status(400).json({
@@ -477,10 +491,18 @@ const getBookedSlots = asyncHandler(async (req, res) => {
 
 // GET /api/v1/public/time-slots — active slots only (for patient booking page)
 const getPublicTimeSlots = asyncHandler(async (req, res) => {
-  const slots = await TimeSlot.find({ isActive: true })
-    .select("-__v -createdAt -updatedAt")
-    .sort({ period: 1, sortOrder: 1, time: 1 });
-  res.status(200).json({ success: true, slots });
+  const [slots, availability] = await Promise.all([
+    TimeSlot.find({ isActive: true })
+      .select("-__v -createdAt -updatedAt")
+      .sort({ period: 1, sortOrder: 1, time: 1 }),
+    getConsultationAvailability(),
+  ]);
+  res.status(200).json({
+    success: true,
+    slots,
+    availableDays: availability.availableDays,
+    unavailableDates: availability.unavailableDates || [],
+  });
 });
 
 // POST /api/v1/public/check-duplicate
