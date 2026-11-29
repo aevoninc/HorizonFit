@@ -236,6 +236,16 @@ export interface TimeSlot {
   sortOrder: number;
 }
 
+export const WEEKDAYS = [
+  { value: 0, label: "Sunday" },
+  { value: 1, label: "Monday" },
+  { value: 2, label: "Tuesday" },
+  { value: 3, label: "Wednesday" },
+  { value: 4, label: "Thursday" },
+  { value: 5, label: "Friday" },
+  { value: 6, label: "Saturday" },
+] as const;
+
 export interface HabitStatus {
   habitCode: HabitCode;
   completed: boolean;
@@ -309,13 +319,26 @@ export const authApi = {
 
 // Public API
 export const publicApi = {
-  createOrderId: (type: 'consultation' | 'program', programType?: ProgramTier, requestedDateTime?: string) =>
-    api.post<RazorpayOrder>('/public/create-order-id', { type, programType, requestedDateTime }),
+  createOrderId: (
+    type: 'consultation' | 'program',
+    programType?: ProgramTier,
+    requestedDateTime?: string,
+    requestedDate?: string,
+    timeZone?: string,
+  ) => api.post<RazorpayOrder>('/public/create-order-id', {
+    type,
+    programType,
+    requestedDateTime,
+    requestedDate,
+    timeZone,
+  }),
   bookConsultation: (data: {
     name: string;
     email: string;
     mobileNumber: string;
     requestedDateTime: string;
+    requestedDate: string;
+    timeZone: string;
     patientQuery?: string;
     paymentToken: string;
     orderId: string;
@@ -328,7 +351,11 @@ export const publicApi = {
     api.post('/public/verify-consultation-id', data),
   checkDuplicate: (data: { email: string; mobileNumber: string }) =>
     api.post<{ duplicate: boolean; emailTaken?: boolean; phoneTaken?: boolean; message: string }>('/public/check-duplicate', data),
-  getTimeSlots: () => api.get<{ slots: TimeSlot[] }>('/public/time-slots'),
+  getTimeSlots: () => api.get<{
+    slots: TimeSlot[];
+    availableDays: number[];
+    unavailableDates: string[];
+  }>('/public/time-slots'),
   getBookedSlots: (date: string) => api.get<{ bookedTimes: string[] }>('/public/booked-slots', { params: { date } }),
 };
 
@@ -366,7 +393,15 @@ export const doctorApi = {
     api.post(`/doctor/assign-program/${patientId}`, { templateId }).then(res => res.data),
 
   // Time Slot management
-  getTimeSlots: () => api.get<{ slots: TimeSlot[] }>('/doctor/time-slots'),
+  getTimeSlots: () => api.get<{
+    slots: TimeSlot[];
+    availableDays: number[];
+    unavailableDates: string[];
+  }>('/doctor/time-slots'),
+  updateConsultationAvailability: (availableDays: number[]) =>
+    api.patch<{ availableDays: number[]; unavailableDates: string[] }>('/doctor/consultation-availability', { availableDays }),
+  updateUnavailableConsultationDates: (unavailableDates: string[]) =>
+    api.patch<{ availableDays: number[]; unavailableDates: string[] }>('/doctor/consultation-availability', { unavailableDates }),
   toggleTimeSlot: (id: string, isActive: boolean) =>
     api.patch<{ slot: TimeSlot }>(`/doctor/time-slots/${id}`, { isActive }),
   addTimeSlot: (data: { time: string; period: 'morning' | 'evening' }) =>
@@ -399,9 +434,12 @@ export const patientApi = {
     api.post('/patients/log-tracking-data', data),
 
   // Bookings/Consultations
-  createOrder: (data?: { requestedDateTime?: string }) => api.post<RazorpayOrder>('/patients/create-order', data),
+  createOrder: (data?: { requestedDateTime?: string; requestedDate?: string; timeZone?: string }) =>
+    api.post<RazorpayOrder>('/patients/create-order', data),
   requestConsultation: (data: {
     requestedDateTime: string;
+    requestedDate: string;
+    timeZone: string;
     patientQuery?: string;
     paymentToken: string;
     orderId: string;

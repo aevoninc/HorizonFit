@@ -50,9 +50,20 @@ const DEFAULT_SLOTS: TimeSlot[] = [
   { _id: "def-6", time: "8:00 PM", period: "evening", isActive: true, sortOrder: 6 },
 ];
 
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
 function todayDateString() {
   const d = new Date();
-  return d.toISOString().split("T")[0];
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function getWeekday(date: string) {
+  const [year, month, day] = date.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+function getLocalTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
 }
 
 function buildISODateTime(dateStr: string, timeStr: string): string {
@@ -76,6 +87,8 @@ export const PatientNewConsultationPage: React.FC = () => {
   // Slot state
   const [selectedDate, setSelectedDate] = useState("");
   const [availableSlots, setAvailableSlots] = useState<TimeSlot[]>([]);
+  const [availableDays, setAvailableDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+  const [unavailableDates, setUnavailableDates] = useState<string[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [bookedTimes, setBookedTimes] = useState<string[]>([]);
@@ -96,6 +109,8 @@ export const PatientNewConsultationPage: React.FC = () => {
       setSlotsLoading(true);
       try {
         const res = await publicApi.getTimeSlots();
+        setAvailableDays(res.data.availableDays);
+        setUnavailableDates(res.data.unavailableDates || []);
         if (res.data.slots && res.data.slots.length > 0) {
           setAvailableSlots(res.data.slots);
         } else {
@@ -132,9 +147,13 @@ export const PatientNewConsultationPage: React.FC = () => {
   }, [selectedDate]);
 
   const isToday = selectedDate === todayDateString();
+  const isSelectedDateBlocked = Boolean(selectedDate && unavailableDates.includes(selectedDate));
+  const isSelectedDayAvailable = !selectedDate ||
+    (!isSelectedDateBlocked && availableDays.includes(getWeekday(selectedDate)));
 
   const getSlotState = (slot: TimeSlot) => {
     if (!selectedDate) return "available";
+    if (!isSelectedDayAvailable) return "unavailable";
 
     const [tStr, period] = slot.time.split(" ");
     let [targetHours, targetMinutes] = tStr.split(":").map(Number);
@@ -209,7 +228,12 @@ export const PatientNewConsultationPage: React.FC = () => {
 
     try {
       const requestedDateTime = buildISODateTime(selectedDate, selectedSlot.time);
-      const orderResponse = await patientApi.createOrder({ requestedDateTime });
+      const timeZone = getLocalTimeZone();
+      const orderResponse = await patientApi.createOrder({
+        requestedDateTime,
+        requestedDate: selectedDate,
+        timeZone,
+      });
       const { orderId, amount } = orderResponse.data;
       console.log(amount);
 
@@ -226,6 +250,8 @@ export const PatientNewConsultationPage: React.FC = () => {
             setIsProcessing(false);
             await patientApi.requestConsultation({
               requestedDateTime,
+              requestedDate: selectedDate,
+              timeZone,
               patientQuery: formData.patientQuery,
               patientName: user?.name,
               paymentToken: response.razorpay_payment_id,
@@ -344,9 +370,19 @@ export const PatientNewConsultationPage: React.FC = () => {
                 type="date"
                 min={todayDateString()}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                  setSelectedSlot(null);
+                }}
                 className="h-12 text-lg"
               />
+              {selectedDate && !isSelectedDayAvailable && (
+                <p className="mt-2 text-sm font-medium text-destructive">
+                  {isSelectedDateBlocked
+                    ? `The doctor is unavailable on ${new Date(`${selectedDate}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}. Please choose another date.`
+                    : `Consultations aren’t available on ${WEEKDAY_NAMES[getWeekday(selectedDate)]}. Please choose another day.`}
+                </p>
+              )}
             </CardContent>
           </Card>
 

@@ -19,6 +19,7 @@ import {
   deleteTemplate,
   assignProgramToPatient,
   getTimeSlotsDoctor,
+  updateConsultationAvailability,
   toggleTimeSlot,
   addTimeSlot,
   deleteTimeSlot,
@@ -97,6 +98,7 @@ router.post("/assign-program/:patientId", assignProgramToPatient);
 
 // --- TIME SLOT ROUTES ---
 router.get("/time-slots", getTimeSlotsDoctor);
+router.patch("/consultation-availability", updateConsultationAvailability);
 router.post("/time-slots", addTimeSlot);
 router.patch("/time-slots/:id", toggleTimeSlot);
 router.delete("/time-slots/:id", deleteTimeSlot);

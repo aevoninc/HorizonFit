@@ -16,6 +16,8 @@ import {
 } from "../utils/mailer.js";
 import weeklyLog from "../model/normalPlanModels/weeklyLog.model.js";
 import TimeSlot from "../model/timeSlot.model.js";
+import ConsultationAvailability from "../model/consultationAvailability.model.js";
+import { DEFAULT_AVAILABLE_DAYS } from "../utils/consultationAvailability.js";
 import mongoose from "mongoose";
 import DailyLog from "../model/normalPlanModels/dailyLog.model.js";
 import PatientZoneProgress from "../model/normalPlanModels/patientZoneProgress.model.js";
@@ -813,7 +815,60 @@ const seedWeightLossTemplate = async (req, res) => {
 // GET /api/v1/doctor/time-slots — all slots (doctor view)
 const getTimeSlotsDoctor = asyncHandler(async (req, res) => {
   const slots = await TimeSlot.find().sort({ period: 1, sortOrder: 1, time: 1 });
-  res.status(200).json({ success: true, slots });
+  const availability = await ConsultationAvailability.findOneAndUpdate(
+    { key: "global" },
+    { $setOnInsert: { availableDays: DEFAULT_AVAILABLE_DAYS } },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
+  res.status(200).json({
+    success: true,
+    slots,
+    availableDays: availability.availableDays,
+    unavailableDates: availability.unavailableDates || [],
+  });
+});
+
+// PATCH /api/v1/doctor/consultation-availability — update recurring and one-off availability
+const updateConsultationAvailability = asyncHandler(async (req, res) => {
+  const { availableDays, unavailableDates } = req.body;
+  const updateFields = {};
+
+  if (availableDays !== undefined) {
+    if (
+      !Array.isArray(availableDays) ||
+      availableDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
+    ) {
+      return res.status(400).json({ message: "availableDays must be an array of weekdays from 0 to 6." });
+    }
+    updateFields.availableDays = [...new Set(availableDays)].sort((a, b) => a - b);
+  }
+  if (unavailableDates !== undefined) {
+    if (!Array.isArray(unavailableDates) || unavailableDates.some((date) => {
+      if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return true;
+      const [year, month, day] = date.split("-").map(Number);
+      const parsed = new Date(Date.UTC(year, month - 1, day));
+      return parsed.getUTCFullYear() !== year ||
+        parsed.getUTCMonth() !== month - 1 ||
+        parsed.getUTCDate() !== day;
+    })) {
+      return res.status(400).json({ message: "unavailableDates must contain valid YYYY-MM-DD dates." });
+    }
+    updateFields.unavailableDates = [...new Set(unavailableDates)].sort();
+  }
+  if (Object.keys(updateFields).length === 0) {
+    return res.status(400).json({ message: "Provide availableDays or unavailableDates to update." });
+  }
+
+  const availability = await ConsultationAvailability.findOneAndUpdate(
+    { key: "global" },
+    { $set: updateFields },
+    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+  );
+  res.status(200).json({
+    success: true,
+    availableDays: availability.availableDays,
+    unavailableDates: availability.unavailableDates || [],
+  });
 });
 
 // PATCH /api/v1/doctor/time-slots/:id — toggle active/inactive or update
@@ -874,6 +929,7 @@ export {
   deleteTemplate,
   seedWeightLossTemplate,
   getTimeSlotsDoctor,
+  updateConsultationAvailability,
   toggleTimeSlot,
   addTimeSlot,
   deleteTimeSlot,

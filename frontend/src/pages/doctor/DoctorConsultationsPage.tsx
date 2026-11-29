@@ -18,7 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
-import { doctorApi, Consultation, TimeSlot } from '@/lib/api';
+import { doctorApi, Consultation, TimeSlot, WEEKDAYS } from '@/lib/api';
 
 type ConsultationStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
@@ -34,6 +34,11 @@ const statusColors: Record<ConsultationStatus, string> = {
 const TimeSlotManager: React.FC = () => {
   const { toast } = useToast();
   const [slots, setSlots] = useState<TimeSlot[]>([]);
+  const [availableDays, setAvailableDays] = useState<number[]>(WEEKDAYS.map((day) => day.value));
+  const [unavailableDates, setUnavailableDates] = useState<string[]>([]);
+  const [dateToBlock, setDateToBlock] = useState('');
+  const [isUpdatingDate, setIsUpdatingDate] = useState(false);
+  const [isUpdatingDay, setIsUpdatingDay] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isTogglingId, setIsTogglingId] = useState<string | null>(null);
   const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
@@ -47,6 +52,8 @@ const TimeSlotManager: React.FC = () => {
       setIsLoading(true);
       const res = await doctorApi.getTimeSlots();
       setSlots(res.data.slots);
+      setAvailableDays(res.data.availableDays);
+      setUnavailableDates(res.data.unavailableDates || []);
     } catch {
       toast({ title: 'Failed to load time slots', variant: 'destructive' });
     } finally {
@@ -55,6 +62,53 @@ const TimeSlotManager: React.FC = () => {
   };
 
   useEffect(() => { fetchSlots(); }, []);
+
+  const saveUnavailableDates = async (nextDates: string[]) => {
+    setIsUpdatingDate(true);
+    try {
+      const response = await doctorApi.updateUnavailableConsultationDates(nextDates);
+      setUnavailableDates(response.data.unavailableDates);
+      setDateToBlock('');
+      return true;
+    } catch {
+      toast({ title: 'Failed to update unavailable dates', variant: 'destructive' });
+      return false;
+    } finally {
+      setIsUpdatingDate(false);
+    }
+  };
+
+  const formatAvailabilityDate = (date: string) => {
+    const [year, month, day] = date.split('-').map(Number);
+    return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+  };
+
+  const todayDate = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  };
+
+  const handleToggleDay = async (day: number) => {
+    setIsUpdatingDay(day);
+    const nextDays = availableDays.includes(day)
+      ? availableDays.filter((availableDay) => availableDay !== day)
+      : [...availableDays, day].sort((a, b) => a - b);
+    try {
+      const response = await doctorApi.updateConsultationAvailability(nextDays);
+      setAvailableDays(response.data.availableDays);
+      const label = WEEKDAYS.find((weekday) => weekday.value === day)?.label;
+      toast({ title: `${label} ${nextDays.includes(day) ? 'opened for' : 'closed to'} bookings` });
+    } catch {
+      toast({ title: 'Failed to update consultation days', variant: 'destructive' });
+    } finally {
+      setIsUpdatingDay(null);
+    }
+  };
 
   const handleToggle = async (slot: TimeSlot) => {
     setIsTogglingId(slot._id);
@@ -176,6 +230,91 @@ const TimeSlotManager: React.FC = () => {
           </div>
         ) : (
           <>
+            <section className="space-y-3 rounded-xl border bg-muted/20 p-4">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Weekly availability</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Turn off days you’re unavailable. Patients won’t be able to book consultations on those weekdays.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {WEEKDAYS.map((day) => {
+                  const isAvailable = availableDays.includes(day.value);
+                  return (
+                    <Button
+                      key={day.value}
+                      type="button"
+                      size="sm"
+                      variant={isAvailable ? "outline" : "secondary"}
+                      disabled={isUpdatingDay !== null}
+                      onClick={() => handleToggleDay(day.value)}
+                      className={isAvailable
+                        ? "justify-between border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                        : "justify-between"}
+                    >
+                      {day.label}
+                      {isUpdatingDay === day.value ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : isAvailable ? (
+                        <ToggleRight className="h-4 w-4" />
+                      ) : (
+                        <ToggleLeft className="h-4 w-4" />
+                      )}
+                    </Button>
+                  );
+                })}
+              </div>
+            </section>
+            <section className="space-y-3 rounded-xl border bg-muted/20 p-4">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Unavailable dates</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Block a specific calendar date, even if it is normally an available weekday.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="consultation-unavailable-date" className="text-xs">Date</Label>
+                  <Input
+                    id="consultation-unavailable-date"
+                    type="date"
+                    min={todayDate()}
+                    value={dateToBlock}
+                    onChange={(event) => setDateToBlock(event.target.value)}
+                    className="h-9 w-44"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!dateToBlock || isUpdatingDate || unavailableDates.includes(dateToBlock)}
+                  onClick={() => void saveUnavailableDates([...unavailableDates, dateToBlock].sort())}
+                >
+                  {isUpdatingDate ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Block date'}
+                </Button>
+              </div>
+              {unavailableDates.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {[...unavailableDates].sort().map((date) => (
+                    <div key={date} className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm text-rose-900">
+                      <span>{formatAvailabilityDate(date)}</span>
+                      <button
+                        type="button"
+                        disabled={isUpdatingDate}
+                        onClick={() => void saveUnavailableDates(unavailableDates.filter((blockedDate) => blockedDate !== date))}
+                        className="font-semibold text-rose-700 hover:text-rose-950 disabled:opacity-50"
+                        aria-label={`Reopen bookings for ${formatAvailabilityDate(date)}`}
+                      >
+                        Reopen
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No individual dates are blocked.</p>
+              )}
+            </section>
             <SlotGroup
               title="Morning"
               icon={<Sun className="h-4 w-4" />}
